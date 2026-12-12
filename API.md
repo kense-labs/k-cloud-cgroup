@@ -7,3 +7,9 @@ inspect_v2(ms, out) 假定 Linux 使用统一层次及标准挂载点。只读 /
 - 只处理单行 0::/ 开头的统一层次成员记录。未实现 v1、混合模式、挂载探测、控制器委派或进程迁移。
 
 sample_group(dir, timeout_ms, state, diff) 读取可信非根目录的 cpu.stat、memory.current、memory.max、pids.current、pids.max。超时为 1–60000 毫秒，每文件最多 64 KiB。仅在读操作之间检查时间。CPU 累计时间使用微秒，内存使用字节。无限额以 -1 表示。连续调用需对应同一组，计数回退报告 reset。多文件读取没有原子快照保证。
+
+## Linux 用户命名空间与 containerd
+
+current_namespace(deadline) 读取 /proc/self/ns/user 的链接，返回初始空间 0、嵌套空间 1 或未知 -1。OpenVZ 容器中编号不匹配或缺失链接时读取 uid_map 首行。空映射表示新空间。仅接受可信 procfs 数据。deadline 为 clock_ns 同一时钟的绝对纳秒。
+
+runtime_plan 接受检测结果、控制器文本、可写性、服务调用标志、原 systemd 值、PID 和 rootless FD 是否非空。inspect_runtime(ms, writable, previous_systemd, out) 从 Linux 读取除可写性及原配置以外的参数。调用方提供 cgroup 根目录访问检查结果。返回 0 时替换 RuntimePlan，9 表示未知空间，其他错误沿用已有分类。失败保留旧值。evacuate 仅表达 PID 1 的迁移条件。containerd_v3 返回包含 runc 与 cgroup 相关开关的最小 TOML，调用方负责合并其他插件设置。

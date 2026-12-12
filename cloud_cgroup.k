@@ -4,6 +4,7 @@ import os;
 struct Snapshot { valid: bool = false, usage_usec: i64 = 0, memory: i64 = 0, memory_max: i64 = -1, pids: i64 = 0, pids_max: i64 = -1 }
 struct Change { changed: bool = false, reset: bool = false, cpu_delta: i64 = 0, memory_delta: i64 = 0, pids_delta: i64 = 0 }
 fn cgroup_diagnostic(rc: i64) -> const u8[:] {
+    if rc == 10 { return "containerd 2 requires cgroup v2 delegation"; }
     if rc == 9 { return "unknown user namespace"; }
     if rc == 7 { return "cpu, cpuset or memory not available"; } if rc == 8 { return "invalid unified cgroup membership"; }
     if rc == 0 { return "ok"; } if rc == 1 { return "invalid sampling parameters"; } if rc == 2 { return "missing or invalid cpu usage"; } if rc == 3 { return "invalid memory accounting"; } if rc == 4 { return "invalid process accounting"; } if rc == 5 { return "sample deadline expired"; } return "missing or unreadable cgroup file";
@@ -198,12 +199,13 @@ fn inspect_runtime(ms: i64, writable: bool, previous_systemd: bool, out: Runtime
     let rootless = env("_K3S_ROOTLESS_FD", fd) && fd.len > 0;
     return runtime_plan(ns, available, writable, invoked, previous_systemd, getpid(), rootless, out);
 }
-fn containerd_v3(plan: const RuntimePlan&) -> u8[>..] {
+// containerd 2 removed disable_cgroup. Never silently publish an ineffective switch.
+fn containerd_v3(plan: const RuntimePlan&, out: u8[>..]&) -> i64 {
+    if plan.disabled { return 10; }
     var text = str("version = 3\n[plugins.'io.containerd.cri.v1.runtime']\n");
-    if plan.disabled { text.append("  disable_cgroup = true\n"); }
     if plan.nested { text.append("  disable_apparmor = true\n  restrict_oom_score_adj = true\n"); }
     text.append("[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc]\n  runtime_type = \"io.containerd.runc.v2\"\n");
     text.append("[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc.options]\n  SystemdCgroup = ");
     text.append(if plan.systemd { "true\n" } else { "false\n" });
-    return text;
+    out.clear(); out.append(text); return 0;
 }

@@ -27,9 +27,10 @@ fn main() {
     assert(cloud_cgroup::runtime_plan(0, available, true, true, false, 1, false, cfg) == 0 && cfg.evacuate && cfg.systemd);
     assert(cloud_cgroup::inspect_runtime(0, true, false, cfg) == 1 && cfg.evacuate && cfg.systemd);
     assert(cloud_cgroup::runtime_plan(1, "cpu pids", false, false, false, 1, false, cfg) == 0);
-    let config = cloud_cgroup::containerd_v3(cfg);
-    assert(find(config, "disable_cgroup = true") > 0 && find(config, "SystemdCgroup = false") > 0);
+    var config = str("unchanged");
+    assert(cloud_cgroup::containerd_v3(cfg, config) == 10 && config == "unchanged");
     assert(cloud_cgroup::runtime_plan(1, "cpu pids", true, true, true, 1, false, cfg) == 0);
+    assert(cloud_cgroup::containerd_v3(cfg, config) == 0 && find(config, "disable_cgroup") < 0 && find(config, "SystemdCgroup = false") > 0);
     assert(!cfg.evacuate && !cfg.disabled && !cfg.systemd && cfg.nested);
     assert(cloud_cgroup::mapped_namespace("0 1001 1\n1 231072 65536\n") == 1);
     assert(cloud_cgroup::mapped_namespace("0 1 4294967295") == -1);

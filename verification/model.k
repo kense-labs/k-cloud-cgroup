@@ -60,8 +60,12 @@ fn main() {
         let driver = if disabled { old_driver } else { !nested && s >= 4 && invocation };
         var post = rc == 9 && result.nested && result.disabled && !result.evacuate && result.systemd == old_driver;
         if accepted {
-            let config = cloud_cgroup::containerd_v3(result);
-            post = result.nested == nested && result.disabled == disabled && result.systemd == driver && result.evacuate == (init && !rootless && !nested) && (find(config, "disable_cgroup = true") >= 0) == disabled && (find(config, "restrict_oom_score_adj = true") >= 0) == nested && (find(config, "disable_apparmor = true") >= 0) == nested && ends_with(config, if driver { "SystemdCgroup = true\n" } else { "SystemdCgroup = false\n" });
+            var config = str("old");
+            let render = cloud_cgroup::containerd_v3(result, config);
+            post = result.nested == nested && result.disabled == disabled && result.systemd == driver && result.evacuate == (init && !rootless && !nested);
+            if disabled { post = post && render == 10 && config == "old"; }
+            else { post = post && render == 0 && find(config, "disable_cgroup") < 0 && (find(config, "restrict_oom_score_adj = true") >= 0) == nested && (find(config, "disable_apparmor = true") >= 0) == nested && ends_with(config, if driver { "SystemdCgroup = true\n" } else { "SystemdCgroup = false\n" });
+            }
         }
         law(n, accepted, rc == 0, ns == ids[j] && post); n += 1;
     } } }

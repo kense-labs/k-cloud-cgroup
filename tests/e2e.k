@@ -23,5 +23,18 @@ fn main() {
     assert(cloud_cgroup::node_plan(available, "0::/system.slice/k3s.service", "0::/guest", plan) == 0 && plan.runtime_root[..] == "/k3s");
     assert(cloud_cgroup::node_plan("cpu cpuset", "0::/", "0::/", plan) == 7 && plan.runtime_root[..] == "/k3s");
     assert(cloud_cgroup::inspect_v2(0, plan) == 1 && plan.runtime_root[..] == "/k3s");
+    var cfg = cloud_cgroup::RuntimePlan { .. };
+    assert(cloud_cgroup::runtime_plan(0, available, true, true, false, 1, false, cfg) == 0 && cfg.evacuate && cfg.systemd);
+    assert(cloud_cgroup::inspect_runtime(0, true, false, cfg) == 1 && cfg.evacuate && cfg.systemd);
+    assert(cloud_cgroup::runtime_plan(1, "cpu pids", false, false, false, 1, false, cfg) == 0);
+    let config = cloud_cgroup::containerd_v3(cfg);
+    assert(find(config, "disable_cgroup = true") > 0 && find(config, "SystemdCgroup = false") > 0);
+    assert(cloud_cgroup::runtime_plan(1, "cpu pids", true, true, true, 1, false, cfg) == 0);
+    assert(!cfg.evacuate && !cfg.disabled && !cfg.systemd && cfg.nested);
+    assert(cloud_cgroup::mapped_namespace("0 1001 1\n1 231072 65536\n") == 1);
+    assert(cloud_cgroup::mapped_namespace("0 1 4294967295") == -1);
+    assert(cloud_cgroup::namespace_id("user:[4026531837]", true, "") == 0);
+    assert(cloud_cgroup::namespace_id("user:[22]", true, "0 0 4294967295") == 0);
+    assert(cloud_cgroup::namespace_id("user:[22]", false, "0 0 4294967295") == 1);
     print("E2E OK");
 }

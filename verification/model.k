@@ -40,4 +40,29 @@ fn main() {
         }
         law(n, code == 0, rc == 0, rc == code && post); n += 1;
     } } }
+    let links = ["user:[4026531837]", "user:[4026532168]", "", "", "", "user:[54]", "user:[bad]", ""];
+    let maps = ["", "0 0 4294967295", " 0 0 4294967295\n", "0 0 1\n", "", "0 0 4294967295", "", "1 x 4"];
+    let ids = [0, 1, 0, 1, 1, 0, -1, -1];
+    let selections = ["", "cpu", "pids", "pids cpu", "cpuset", "cpu cpuset", "cpuset pids", "pids cpuset cpu"];
+    for j in 8 { for s in 8 { for flags in 32 {
+        let writable = (flags & 1) != 0;
+        let invocation = (flags & 2) != 0;
+        let old_driver = (flags & 4) != 0;
+        let init = (flags & 8) != 0;
+        let rootless = (flags & 16) != 0;
+        let ns = cloud_cgroup::namespace_id(links[j], j == 5, maps[j]);
+        var result = cloud_cgroup::RuntimePlan { nested: true, systemd: old_driver, disabled: true, evacuate: false };
+        let rc = cloud_cgroup::runtime_plan(ns, selections[s], writable, invocation, old_driver, if init { 1 } else { 41 }, rootless, result);
+        let accepted = ids[j] >= 0;
+        let nested = ids[j] == 1;
+        let delegated = writable && (s == 3 || s == 7);
+        let disabled = nested && !delegated;
+        let driver = if disabled { old_driver } else { !nested && s >= 4 && invocation };
+        var post = rc == 9 && result.nested && result.disabled && !result.evacuate && result.systemd == old_driver;
+        if accepted {
+            let config = cloud_cgroup::containerd_v3(result);
+            post = result.nested == nested && result.disabled == disabled && result.systemd == driver && result.evacuate == (init && !rootless && !nested) && (find(config, "disable_cgroup = true") >= 0) == disabled && (find(config, "restrict_oom_score_adj = true") >= 0) == nested && (find(config, "disable_apparmor = true") >= 0) == nested && ends_with(config, if driver { "SystemdCgroup = true\n" } else { "SystemdCgroup = false\n" });
+        }
+        law(n, accepted, rc == 0, ns == ids[j] && post); n += 1;
+    } } }
 }

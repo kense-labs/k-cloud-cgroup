@@ -4,6 +4,7 @@ import os;
 struct Snapshot { valid: bool = false, usage_usec: i64 = 0, memory: i64 = 0, memory_max: i64 = -1, pids: i64 = 0, pids_max: i64 = -1 }
 struct Change { changed: bool = false, reset: bool = false, cpu_delta: i64 = 0, memory_delta: i64 = 0, pids_delta: i64 = 0 }
 fn cgroup_diagnostic(rc: i64) -> const u8[:] {
+    if rc == 9 { return "unknown user namespace"; }
     if rc == 7 { return "cpu, cpuset or memory not available"; } if rc == 8 { return "invalid unified cgroup membership"; }
     if rc == 0 { return "ok"; } if rc == 1 { return "invalid sampling parameters"; } if rc == 2 { return "missing or invalid cpu usage"; } if rc == 3 { return "invalid memory accounting"; } if rc == 4 { return "invalid process accounting"; } if rc == 5 { return "sample deadline expired"; } return "missing or unreadable cgroup file";
 }
@@ -122,4 +123,87 @@ fn sample_group(dir: const u8[:], timeout_ms: i64, state: Snapshot&, diff: Chang
     rc = read_metric(str(dir, "/pids.current"), end, procs); if rc != 0 { return rc; }
     rc = read_metric(str(dir, "/pids.max"), end, limit); if rc != 0 { return rc; }
     return update(cpu, mem, cap, procs, limit, state, diff);
+}
+
+// 0 initial, 1 nested, -1 malformed or unavailable.
+fn mapped_namespace(raw: const u8[:]) -> i64 {
+    if raw.len == 0 { return 1; }
+    let line, rest, more = split_once(raw, '\n');
+    var fields: i64[3] = [0; 3];
+    var count = 0;
+    var start = 0;
+    for i in line.len + 1 {
+        if i < line.len && line[i] != 32 && line[i] != 9 {
+            if !ascii::is_digit(line[i]) { return -1; }
+            continue;
+        }
+        if i > start {
+            if count == 3 { return -1; }
+            let x = counter(line[start..i], false);
+            if x < 0 || x > 4294967295 { return -1; }
+            fields[count] = x;
+            count += 1;
+        }
+        start = i + 1;
+    }
+    if count != 3 || fields[2] == 0 || fields[0] + fields[2] > 4294967295 || fields[1] + fields[2] > 4294967295 { return -1; }
+    return if fields[2] == 4294967295 { 0 } else { 1 };
+}
+fn namespace_id(link: const u8[:], openvz: bool, mapping: const u8[:]) -> i64 {
+    if link.len == 0 { return mapped_namespace(mapping); }
+    if !starts_with(link, "user:[") || !ends_with(link, "]") || link.len < 8 { return -1; }
+    let digits = link[6..link.len - 1];
+    for c in digits { if !ascii::is_digit(c) { return -1; } }
+    let inode = counter(digits, false);
+    if inode <= 0 { return -1; }
+    if inode == 4026531837 { return 0; }
+    if openvz { return mapped_namespace(mapping); }
+    return 1;
+}
+fn current_namespace(deadline: i64) -> i64 {
+    var link = str("");
+    if clock_ns() >= deadline { return -1; }
+    let ok = readlink("/proc/self/ns/user", link);
+    if !ok && stat_kind("/proc/self/ns/user", false) != 0 { return -1; }
+    let vz = stat_kind("/proc/vz", true) == 2 && stat_kind("/proc/bc", true) == 0;
+    if ok && (!vz || link == "user:[4026531837]") { return namespace_id(link, vz, ""); }
+    var mapping = str("");
+    if read_metric("/proc/self/uid_map", deadline, mapping) != 0 { return -1; }
+    return namespace_id(link, vz, mapping);
+}
+struct RuntimePlan {
+    nested: bool = false, disabled: bool = false, systemd: bool = false, evacuate: bool = false,
+}
+fn runtime_plan(ns: i64, available: const u8[:], writable: bool, invoked: bool, previous_systemd: bool, pid: i64, rootless_fd: bool, out: RuntimePlan&) -> i64 {
+    if ns != 0 && ns != 1 { return 9; }
+    if pid <= 0 || available.len > 65536 || contains(available, 0) { return 1; }
+    let mask = controller_mask(available);
+    let disabled = ns == 1 && (!writable || (mask & 9) != 9);
+    let systemd = if disabled { previous_systemd } else { ns == 0 && (mask & 2) != 0 && invoked };
+    out = RuntimePlan { nested: ns == 1, disabled: disabled, systemd: systemd, evacuate: pid == 1 && !rootless_fd && ns == 0 };
+    return 0;
+}
+fn inspect_runtime(ms: i64, writable: bool, previous_systemd: bool, out: RuntimePlan&) -> i64 {
+    if ms < 1 || ms > 60000 { return 1; }
+    let deadline = clock_ns() + ms * 1000000;
+    let ns = current_namespace(deadline);
+    if clock_ns() >= deadline { return 5; }
+    if ns < 0 { return 9; }
+    var available = str("");
+    let rc = read_metric("/sys/fs/cgroup/cgroup.controllers", deadline, available);
+    if rc != 0 { return rc; }
+    var invocation = str("");
+    var fd = str("");
+    let invoked = env("INVOCATION_ID", invocation) && invocation.len > 0;
+    let rootless = env("_K3S_ROOTLESS_FD", fd) && fd.len > 0;
+    return runtime_plan(ns, available, writable, invoked, previous_systemd, getpid(), rootless, out);
+}
+fn containerd_v3(plan: const RuntimePlan&) -> u8[>..] {
+    var text = str("version = 3\n[plugins.'io.containerd.cri.v1.runtime']\n");
+    if plan.disabled { text.append("  disable_cgroup = true\n"); }
+    if plan.nested { text.append("  disable_apparmor = true\n  restrict_oom_score_adj = true\n"); }
+    text.append("[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc]\n  runtime_type = \"io.containerd.runc.v2\"\n");
+    text.append("[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc.options]\n  SystemdCgroup = ");
+    text.append(if plan.systemd { "true\n" } else { "false\n" });
+    return text;
 }

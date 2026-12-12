@@ -17,5 +17,11 @@ fn main() {
     var unused = str(""); assert(cloud_cgroup::read_metric(str(dir, "/cpu.stat"), 0, unused) == 5);
     assert(cloud_cgroup::counter("9223372036854775807", false) == 9223372036854775807 && cloud_cgroup::counter("9223372036854775808", false) == -2);
     for i in 4 { assert(delete_file(str(dir, "/", files[i]))); }
+    var plan = cloud_cgroup::Node { .. };
+    let available = "cpu\tmemory cpuset pids";
+    assert(cloud_cgroup::node_plan(available, "0::/user.slice/login.scope\n", "", plan) == 0 && plan.kubelet_root[..] == "/k3s" && plan.runtime_root.len == 0);
+    assert(cloud_cgroup::node_plan(available, "0::/system.slice/k3s.service", "0::/guest", plan) == 0 && plan.runtime_root[..] == "/k3s");
+    assert(cloud_cgroup::node_plan("cpu cpuset", "0::/", "0::/", plan) == 7 && plan.runtime_root[..] == "/k3s");
+    assert(cloud_cgroup::inspect_v2(0, plan) == 1 && plan.runtime_root[..] == "/k3s");
     print("E2E OK");
 }

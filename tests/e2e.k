@@ -37,5 +37,24 @@ fn main() {
     assert(cloud_cgroup::namespace_id("user:[4026531837]", true, "") == 0);
     assert(cloud_cgroup::namespace_id("user:[22]", true, "0 0 4294967295") == 0);
     assert(cloud_cgroup::namespace_id("user:[22]", false, "0 0 4294967295") == 1);
+    // Exercise inspect_v2_from, current_namespace_from, and inspect_runtime_from on a temp sys/proc fixture.
+    let froot = str("cgroot-", random_seed());
+    assert(make_dir(froot) && make_dir(str(froot, "/sys")) && make_dir(str(froot, "/sys/fs")) && make_dir(str(froot, "/sys/fs/cgroup")));
+    assert(make_dir(str(froot, "/proc")) && make_dir(str(froot, "/proc/self")) && make_dir(str(froot, "/proc/self/ns")) && make_dir(str(froot, "/proc/1")));
+    assert(write_file(str(froot, "/sys/fs/cgroup/cgroup.controllers"), "cpu cpuset memory pids\n"));
+    assert(write_file(str(froot, "/proc/self/cgroup"), "0::/\n"));
+    assert(write_file(str(froot, "/proc/1/cgroup"), "0::/guest\n"));
+    assert(write_file(str(froot, "/proc/self/uid_map"), "0 0 4294967295\n"));
+    var fp = cloud_cgroup::Node { .. };
+    assert(cloud_cgroup::inspect_v2_from(froot, 1000, fp) == 0 && fp.runtime_root[..] == "/k3s");
+    var fr = cloud_cgroup::RuntimePlan { .. };
+    assert(cloud_cgroup::inspect_runtime_from(froot, 1000, true, false, fr) == 0 && !fr.nested);
+    assert(symlink("user:[4026531837]", str(froot, "/proc/self/ns/user")));
+    assert(cloud_cgroup::inspect_runtime_from(froot, 1000, true, false, fr) == 0 && !fr.nested);
+    assert(cloud_cgroup::current_namespace(0) == -1);
+    assert(delete_file(str(froot, "/proc/self/ns/user")) && delete_file(str(froot, "/proc/self/uid_map")));
+    assert(delete_file(str(froot, "/proc/1/cgroup")) && delete_file(str(froot, "/proc/self/cgroup")) && delete_file(str(froot, "/sys/fs/cgroup/cgroup.controllers")));
+    assert(delete_dir(str(froot, "/proc/self/ns")) && delete_dir(str(froot, "/proc/self")) && delete_dir(str(froot, "/proc/1")) && delete_dir(str(froot, "/proc")));
+    assert(delete_dir(str(froot, "/sys/fs/cgroup")) && delete_dir(str(froot, "/sys/fs")) && delete_dir(str(froot, "/sys")) && delete_dir(froot));
     print("E2E OK");
 }

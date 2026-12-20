@@ -59,15 +59,18 @@ fn node_plan(available: const u8[:], current: const u8[:], init: const u8[:], ou
     out = next; return 0;
 }
 fn inspect_v2(ms: i64, out: Node&) -> i64 {
+    return inspect_v2_from("", ms, out);
+}
+fn inspect_v2_from(root: const u8[:], ms: i64, out: Node&) -> i64 {
     if ms < 1 || ms > 60000 { return 1; }
     let until = clock_ns() + ms * 1000000;
     var available = str(""); var current = str(""); var init = str("");
-    var rc = read_metric("/sys/fs/cgroup/cgroup.controllers", until, available); if rc != 0 { return rc; }
+    var rc = read_metric(str(root, "/sys/fs/cgroup/cgroup.controllers"), until, available); if rc != 0 { return rc; }
     if !controllers(available) { return 7; }
-    rc = read_metric("/proc/self/cgroup", until, current); if rc != 0 { return rc; }
+    rc = read_metric(str(root, "/proc/self/cgroup"), until, current); if rc != 0 { return rc; }
     let own = membership(current); if own < 0 { return 8; }
     if own == 0 || own == 3 {
-        rc = read_metric("/proc/1/cgroup", until, init); if rc != 0 { return rc; }
+        rc = read_metric(str(root, "/proc/1/cgroup"), until, init); if rc != 0 { return rc; }
     }
     return node_plan(available, current, init, out);
 }
@@ -162,14 +165,18 @@ fn namespace_id(link: const u8[:], openvz: bool, mapping: const u8[:]) -> i64 {
     return 1;
 }
 fn current_namespace(deadline: i64) -> i64 {
+    return current_namespace_from("", deadline);
+}
+fn current_namespace_from(root: const u8[:], deadline: i64) -> i64 {
     var link = str("");
     if clock_ns() >= deadline { return -1; }
-    let ok = readlink("/proc/self/ns/user", link);
-    if !ok && stat_kind("/proc/self/ns/user", false) != 0 { return -1; }
-    let vz = stat_kind("/proc/vz", true) == 2 && stat_kind("/proc/bc", true) == 0;
+    let user_ns = str(root, "/proc/self/ns/user");
+    let ok = readlink(user_ns, link);
+    if !ok && stat_kind(user_ns, false) != 0 { return -1; }
+    let vz = stat_kind(str(root, "/proc/vz"), true) == 2 && stat_kind(str(root, "/proc/bc"), true) == 0;
     if ok && (!vz || link == "user:[4026531837]") { return namespace_id(link, vz, ""); }
     var mapping = str("");
-    if read_metric("/proc/self/uid_map", deadline, mapping) != 0 { return -1; }
+    if read_metric(str(root, "/proc/self/uid_map"), deadline, mapping) != 0 { return -1; }
     return namespace_id(link, vz, mapping);
 }
 struct RuntimePlan {
@@ -185,13 +192,16 @@ fn runtime_plan(ns: i64, available: const u8[:], writable: bool, invoked: bool, 
     return 0;
 }
 fn inspect_runtime(ms: i64, writable: bool, previous_systemd: bool, out: RuntimePlan&) -> i64 {
+    return inspect_runtime_from("", ms, writable, previous_systemd, out);
+}
+fn inspect_runtime_from(root: const u8[:], ms: i64, writable: bool, previous_systemd: bool, out: RuntimePlan&) -> i64 {
     if ms < 1 || ms > 60000 { return 1; }
     let deadline = clock_ns() + ms * 1000000;
-    let ns = current_namespace(deadline);
+    let ns = current_namespace_from(root, deadline);
     if clock_ns() >= deadline { return 5; }
     if ns < 0 { return 9; }
     var available = str("");
-    let rc = read_metric("/sys/fs/cgroup/cgroup.controllers", deadline, available);
+    let rc = read_metric(str(root, "/sys/fs/cgroup/cgroup.controllers"), deadline, available);
     if rc != 0 { return rc; }
     var invocation = str("");
     var fd = str("");

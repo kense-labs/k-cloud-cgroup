@@ -3,7 +3,7 @@ import std;
 import os;
 struct Snapshot { valid: bool = false, usage_usec: i64 = 0, memory: i64 = 0, memory_max: i64 = -1, pids: i64 = 0, pids_max: i64 = -1 }
 struct Change { changed: bool = false, reset: bool = false, cpu_delta: i64 = 0, memory_delta: i64 = 0, pids_delta: i64 = 0 }
-fn cgroup_diagnostic(rc: i64) -> const u8[:] {
+inline fn cgroup_diagnostic(rc: i64) -> const u8[:] {
     if rc == 10 { return "containerd 2 requires cgroup v2 delegation"; }
     if rc == 9 { return "unknown user namespace"; }
     if rc == 7 { return "cpu, cpuset or memory not available"; } if rc == 8 { return "invalid unified cgroup membership"; }
@@ -34,7 +34,7 @@ fn controller_mask(raw: const u8[:]) -> i64 {
     }
     return mask;
 }
-fn controllers(s: const u8[:]) -> bool { return (controller_mask(s) & 7) == 7; }
+inline fn controllers(s: const u8[:]) -> bool { return (controller_mask(s) & 7) == 7; }
 fn membership(raw: const u8[:]) -> i64 {
     if raw.len < 4 || raw.len > 65536 || raw[..4] != "0::/" || contains(raw, 0) { return -1; }
     let stop = if raw[raw.len - 1] == 10 { raw.len - 1 } else { raw.len };
@@ -45,7 +45,7 @@ fn membership(raw: const u8[:]) -> i64 {
     if find(path, ".scope") > 0 { return 2; }
     return 3;
 }
-fn node_plan(available: const u8[:], current: const u8[:], init: const u8[:], out: Node&) -> i64 {
+inline fn node_plan(available: const u8[:], current: const u8[:], init: const u8[:], out: Node&) -> i64 {
     let mask = controller_mask(available);
     if (mask & 7) != 7 { return 7; }
     let own = membership(current); if own < 0 { return 8; }
@@ -58,10 +58,10 @@ fn node_plan(available: const u8[:], current: const u8[:], init: const u8[:], ou
     }
     out = next; return 0;
 }
-fn inspect_v2(ms: i64, out: Node&) -> i64 {
+inline fn inspect_v2(ms: i64, out: Node&) -> i64 {
     return inspect_v2_from("", ms, out);
 }
-fn inspect_v2_from(root: const u8[:], ms: i64, out: Node&) -> i64 {
+inline fn inspect_v2_from(root: const u8[:], ms: i64, out: Node&) -> i64 {
     if ms < 1 || ms > 60000 { return 1; }
     let until = clock_ns() + ms * 1000000;
     var available = str(""); var current = str(""); var init = str("");
@@ -74,7 +74,7 @@ fn inspect_v2_from(root: const u8[:], ms: i64, out: Node&) -> i64 {
     }
     return node_plan(available, current, init, out);
 }
-fn counter(s: const u8[:], allow_max: bool) -> i64 {
+inline fn counter(s: const u8[:], allow_max: bool) -> i64 {
     let v = trim(s); if allow_max && v == "max" { return -1; }
     if v.len == 0 { return -2; } var x = 0;
     for c in v {
@@ -107,7 +107,7 @@ fn update(cpu: const u8[:], mem: const u8[:], cap: const u8[:], procs: const u8[
     }
     state = Snapshot { true, usage, m, mc, p, pc }; diff = next; return 0;
 }
-fn read_metric(path: const u8[:], deadline: i64, out: u8[>..]&) -> i64 {
+inline fn read_metric(path: const u8[:], deadline: i64, out: u8[>..]&) -> i64 {
     if clock_ns() >= deadline { return 5; }
     if stat_kind(path, false) != 1 { return 6; }
     let fd = os_reader::open(path); if fd == 0 { return 6; } defer os_reader::close(fd);
@@ -117,7 +117,7 @@ fn read_metric(path: const u8[:], deadline: i64, out: u8[>..]&) -> i64 {
         if n < 0 || out.len > 65536 { return 6; } if n == 0 { return 0; }
     }
 }
-fn sample_group(dir: const u8[:], timeout_ms: i64, state: Snapshot&, diff: Change&) -> i64 {
+inline fn sample_group(dir: const u8[:], timeout_ms: i64, state: Snapshot&, diff: Change&) -> i64 {
     if dir.len == 0 || contains(dir, 0) || timeout_ms < 1 || timeout_ms > 60000 { return 1; }
     let end = clock_ns() + timeout_ms * 1000000;
     var cpu = str(""); var mem = str(""); var cap = str(""); var procs = str(""); var limit = str("");
@@ -164,10 +164,10 @@ fn namespace_id(link: const u8[:], openvz: bool, mapping: const u8[:]) -> i64 {
     if openvz { return mapped_namespace(mapping); }
     return 1;
 }
-fn current_namespace(deadline: i64) -> i64 {
+inline fn current_namespace(deadline: i64) -> i64 {
     return current_namespace_from("", deadline);
 }
-fn current_namespace_from(root: const u8[:], deadline: i64) -> i64 {
+inline fn current_namespace_from(root: const u8[:], deadline: i64) -> i64 {
     var link = str("");
     if clock_ns() >= deadline { return -1; }
     let user_ns = str(root, "/proc/self/ns/user");
@@ -182,7 +182,7 @@ fn current_namespace_from(root: const u8[:], deadline: i64) -> i64 {
 struct RuntimePlan {
     nested: bool = false, disabled: bool = false, systemd: bool = false, evacuate: bool = false,
 }
-fn runtime_plan(ns: i64, available: const u8[:], writable: bool, invoked: bool, previous_systemd: bool, pid: i64, rootless_fd: bool, out: RuntimePlan&) -> i64 {
+inline fn runtime_plan(ns: i64, available: const u8[:], writable: bool, invoked: bool, previous_systemd: bool, pid: i64, rootless_fd: bool, out: RuntimePlan&) -> i64 {
     if ns != 0 && ns != 1 { return 9; }
     if pid <= 0 || available.len > 65536 || contains(available, 0) { return 1; }
     let mask = controller_mask(available);
@@ -191,10 +191,10 @@ fn runtime_plan(ns: i64, available: const u8[:], writable: bool, invoked: bool, 
     out = RuntimePlan { nested: ns == 1, disabled: disabled, systemd: systemd, evacuate: pid == 1 && !rootless_fd && ns == 0 };
     return 0;
 }
-fn inspect_runtime(ms: i64, writable: bool, previous_systemd: bool, out: RuntimePlan&) -> i64 {
+inline fn inspect_runtime(ms: i64, writable: bool, previous_systemd: bool, out: RuntimePlan&) -> i64 {
     return inspect_runtime_from("", ms, writable, previous_systemd, out);
 }
-fn inspect_runtime_from(root: const u8[:], ms: i64, writable: bool, previous_systemd: bool, out: RuntimePlan&) -> i64 {
+inline fn inspect_runtime_from(root: const u8[:], ms: i64, writable: bool, previous_systemd: bool, out: RuntimePlan&) -> i64 {
     if ms < 1 || ms > 60000 { return 1; }
     let deadline = clock_ns() + ms * 1000000;
     let ns = current_namespace_from(root, deadline);
@@ -210,7 +210,7 @@ fn inspect_runtime_from(root: const u8[:], ms: i64, writable: bool, previous_sys
     return runtime_plan(ns, available, writable, invoked, previous_systemd, getpid(), rootless, out);
 }
 // containerd 2 removed disable_cgroup. Never silently publish an ineffective switch.
-fn containerd_v3(plan: const RuntimePlan&, out: u8[>..]&) -> i64 {
+inline fn containerd_v3(plan: const RuntimePlan&, out: u8[>..]&) -> i64 {
     if plan.disabled { return 10; }
     var text = str("version = 3\n[plugins.'io.containerd.cri.v1.runtime']\n");
     if plan.nested { text.append("  disable_apparmor = true\n  restrict_oom_score_adj = true\n"); }
